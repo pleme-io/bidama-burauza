@@ -302,7 +302,7 @@ def engine_seam()
 end
 
 @doc """
-passkey_seam: enters with a passkey, or enrolls one when the address carries a code after `#code=`. A mount names three doors, `data-ask` for a challenge, `data-enter` and `data-join`; every value crosses as hex, and the key is the device's own SubjectPublicKeyInfo.
+passkey_seam: enters with a passkey, or enrolls one when the address carries a code after `#code=`. Its value names three doors, `ask` for a challenge, `enter` and `join`, the `name` the device shows and what to say when it is `refused`; every value crosses as hex, and the key is the device's own SubjectPublicKeyInfo.
 
     contains?(passkey_seam, "userVerification:'required'") #=> true
 """
@@ -310,7 +310,7 @@ def passkey_seam()
   unlines(
     [
       "function passkey(m){",
-      "  var d=m.dataset,b=m.querySelector('button'),out=m.querySelector('[role=status]');",
+      "  var d=JSON.parse(m.dataset.value),b=m.querySelector('button'),out=m.querySelector('[role=status]');",
       "  function hex(v){return Array.from(new Uint8Array(v),function(x){return x.toString(16).padStart(2,'0');}).join('');}",
       "  function raw(t){return Uint8Array.from(atob(t.replace(/-/g,'+').replace(/_/g,'/')),function(c){return c.charCodeAt(0);});}",
       "  function post(u,v){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v)}).then(function(r){if(!r.ok)throw new Error(String(r.status));return r.json();});}",
@@ -340,7 +340,7 @@ def passkey_seam()
 end
 
 @doc """
-live_seam: keeps a mount filled from a stream of server-sent events, and empties it as soon as the stream is lost or refused. `data-inside` answers whether the visitor is in, `data-source` is the first stream and a button's `data-live` another; what carries `data-when` is shown while the page is `open`, `locked` or `away`. The browser keeps one number, how many times the page was opened, and sends it with the opening itself, so one that never arrived shows as a gap. A stream may hold an answer back for less than 15 seconds; past that the page is `away`, and it starts again from nothing.
+live_seam: keeps a mount filled from a stream of server-sent events, and empties it as soon as the stream is lost or refused. Its value names `inside`, which answers whether the visitor is in, and `source`, the first stream; a `view` button's value is another stream, and a `when` element is shown while the page is `open`, `locked` or `away`, as its value says. The browser keeps one number, how many times the page was opened, and sends it with the opening itself, so one that never arrived shows as a gap. A stream may hold an answer back for less than 15 seconds; past that the page is `away`, and it starts again from nothing.
 
     contains?(live_seam, "new EventSource(view)") #=> true
 """
@@ -348,11 +348,11 @@ def live_seam()
   unlines(
     [
       "function live(m){",
-      "  var d=m.dataset,src=null,late=null,view=d.source,turn=0;",
+      "  var d=JSON.parse(m.dataset.value),src=null,late=null,view=d.source,turn=0;",
       "  function clear(){m.replaceChildren();}",
       "  function show(state){",
       "    if(state!=='open')clear();",
-      "    document.querySelectorAll('[data-when]').forEach(function(e){e.hidden=e.dataset.when!==state;});",
+      "    document.querySelectorAll('[data-seam=when]').forEach(function(e){e.hidden=e.dataset.value!==state;});",
       "  }",
       "  function stop(){turn++;clearTimeout(late);late=null;if(src)src.close();src=null;}",
       "  function away(){show('away');}",
@@ -388,10 +388,10 @@ def live_seam()
       "      if(r.status===401)localStorage.setItem(k,String(n-1));",
       "    }).catch(function(){}).then(start);",
       "  }",
-      "  document.querySelectorAll('[data-live]').forEach(function(b){",
+      "  document.querySelectorAll('[data-seam=view]').forEach(function(b){",
       "    b.addEventListener('click',function(){",
-      "      view=b.dataset.live;clear();",
-      "      document.querySelectorAll('[data-live]').forEach(function(o){o.setAttribute('aria-pressed',String(o===b));});",
+      "      view=b.dataset.value;clear();",
+      "      document.querySelectorAll('[data-seam=view]').forEach(function(o){if(o===b)o.setAttribute('aria-current','true');else o.removeAttribute('aria-current');});",
       "      stop();start();",
       "    });",
       "  });",
