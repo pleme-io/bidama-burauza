@@ -302,6 +302,108 @@ def engine_seam()
 end
 
 @doc """
+passkey_seam: enters with a passkey, or enrolls one when the address carries a code after `#code=`. A mount names three doors, `data-ask` for a challenge, `data-enter` and `data-join`; every value crosses as hex, and the key is the device's own SubjectPublicKeyInfo.
+
+    contains?(passkey_seam, "userVerification:'required'") #=> true
+"""
+def passkey_seam()
+  unlines(
+    [
+      "function passkey(m){",
+      "  var d=m.dataset,b=m.querySelector('button'),out=m.querySelector('[role=status]');",
+      "  function hex(v){return Array.from(new Uint8Array(v),function(x){return x.toString(16).padStart(2,'0');}).join('');}",
+      "  function raw(t){return Uint8Array.from(atob(t.replace(/-/g,'+').replace(/_/g,'/')),function(c){return c.charCodeAt(0);});}",
+      "  function post(u,v){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v)}).then(function(r){if(!r.ok)throw new Error(String(r.status));return r.json();});}",
+      "  function code(){return new URLSearchParams(location.hash.slice(1)).get('code');}",
+      "  function join(c,q){",
+      "    return navigator.credentials.create({publicKey:{challenge:raw(q.challenge),rp:{id:location.hostname,name:d.name},user:{id:raw(q.user),name:d.name,displayName:d.name},pubKeyCredParams:[{type:'public-key',alg:-7}],authenticatorSelection:{residentKey:'required',userVerification:'required'},attestation:'none'}}).then(function(k){",
+      "      return post(d.join,{code:c,id:hex(k.rawId),key:hex(k.response.getPublicKey()),said:hex(k.response.clientDataJSON),device:hex(k.response.getAuthenticatorData())});",
+      "    });",
+      "  }",
+      "  function enter(q){",
+      "    return navigator.credentials.get({publicKey:{challenge:raw(q.challenge),rpId:location.hostname,userVerification:'required'}}).then(function(k){",
+      "      return post(d.enter,{id:hex(k.rawId),said:hex(k.response.clientDataJSON),device:hex(k.response.authenticatorData),signature:hex(k.response.signature)});",
+      "    });",
+      "  }",
+      "  b.addEventListener('click',function(){",
+      "    var c=code();",
+      "    b.disabled=true;out.textContent='';",
+      "    post(d.ask,{}).then(function(q){return c?join(c,q):enter(q);}).then(function(){",
+      "      history.replaceState(null,'',location.pathname);",
+      "      document.dispatchEvent(new Event('entered'));",
+      "    }).catch(function(){out.textContent=d.refused;}).then(function(){b.disabled=false;});",
+      "  });",
+      "}",
+      "document.querySelectorAll('[data-seam=passkey]').forEach(passkey);"
+    ]
+  )
+end
+
+@doc """
+live_seam: keeps a mount filled from a stream of server-sent events, and empties it as soon as the stream is lost or refused. `data-inside` answers whether the visitor is in, `data-source` is the first stream and a button's `data-live` another; what carries `data-when` is shown while the page is `open`, `locked` or `away`. The browser keeps one number, how many times the page was opened, and sends it with the opening itself, so one that never arrived shows as a gap. A stream may hold an answer back for less than 15 seconds; past that the page is `away`, and it starts again from nothing.
+
+    contains?(live_seam, "new EventSource(view)") #=> true
+"""
+def live_seam()
+  unlines(
+    [
+      "function live(m){",
+      "  var d=m.dataset,src=null,late=null,view=d.source,turn=0;",
+      "  function clear(){m.replaceChildren();}",
+      "  function show(state){",
+      "    if(state!=='open')clear();",
+      "    document.querySelectorAll('[data-when]').forEach(function(e){e.hidden=e.dataset.when!==state;});",
+      "  }",
+      "  function stop(){turn++;clearTimeout(late);late=null;if(src)src.close();src=null;}",
+      "  function away(){show('away');}",
+      "  function lost(){stop();away();var mine=turn;setTimeout(function(){if(mine===turn)start();},5000);}",
+      "  function put(text){",
+      "    var got=new DOMParser().parseFromString(text,'text/html');",
+      "    m.replaceChildren.apply(m,Array.from(got.body.childNodes));",
+      "  }",
+      "  function listen(){",
+      "    stop();",
+      "    src=new EventSource(view);",
+      "    src.onopen=function(){clearTimeout(late);late=null;show('open');};",
+      "    src.addEventListener('next',function(e){put(JSON.parse(e.data).html);});",
+      "    src.addEventListener('trouble',lost);",
+      "    src.onerror=function(){",
+      "      if(src&&src.readyState===2){stop();start();}",
+      "      else if(!late)late=setTimeout(lost,15000);",
+      "    };",
+      "  }",
+      "  function start(){",
+      "    var mine=turn;",
+      "    fetch(d.inside,{cache:'no-store'}).then(function(r){",
+      "      if(mine!==turn)return;",
+      "      if(r.status===401){stop();show('locked');}",
+      "      else if(r.ok)listen();",
+      "      else lost();",
+      "    }).catch(function(){if(mine===turn)lost();});",
+      "  }",
+      "  function opening(){",
+      "    var k='openings',n=Number(localStorage.getItem(k)||0)+1;",
+      "    localStorage.setItem(k,String(n));",
+      "    fetch(d.inside+'?opening='+n,{cache:'no-store'}).then(function(r){",
+      "      if(r.status===401)localStorage.setItem(k,String(n-1));",
+      "    }).catch(function(){}).then(start);",
+      "  }",
+      "  document.querySelectorAll('[data-live]').forEach(function(b){",
+      "    b.addEventListener('click',function(){",
+      "      view=b.dataset.live;clear();",
+      "      document.querySelectorAll('[data-live]').forEach(function(o){o.setAttribute('aria-pressed',String(o===b));});",
+      "      stop();start();",
+      "    });",
+      "  });",
+      "  document.addEventListener('entered',function(){stop();start();});",
+      "  opening();",
+      "}",
+      "document.querySelectorAll('[data-seam=live]').forEach(live);"
+    ]
+  )
+end
+
+@doc """
 rows: the closed table of browser code: each name with its text.
 
     first(first(rows)) #=> :install
@@ -312,14 +414,16 @@ def rows()
     [:ink, ink_seam],
     [:upload, upload_seam],
     [:place, place_seam],
-    [:engine, engine_seam]
+    [:engine, engine_seam],
+    [:passkey, passkey_seam],
+    [:live, live_seam]
   ]
 end
 
 @doc """
 seam_names: The closed table of browser code, by name.
 
-    seam_names #=> [:install, :ink, :upload, :place, :engine]
+    seam_names #=> [:install, :ink, :upload, :place, :engine, :passkey, :live]
 """
 def seam_names()
   map(first, rows)
@@ -506,4 +610,24 @@ test "the manifest takes its colours from the theme, not from a literal"
   assert json_get(m, :display) == "standalone"
   assert json_get(m, :short_name) == "x"
   assert raised(() -> manifest({name: "x", icons: [], stray: 1}, t)) != nil
+end
+
+test "a passkey is asked for with a check of the person, and a code is only ever read from the address"
+  p = seam(:passkey)
+  assert contains?(p, "residentKey:'required',userVerification:'required'")
+  assert contains?(p, "alg:-7")
+  assert contains?(p, "location.hash")
+  assert contains?(p, "history.replaceState")
+  assert contains?(p, "localStorage") == false
+end
+
+test "a live mount keeps nothing but the number of its openings"
+  l = seam(:live)
+  assert size(split(l, "localStorage.setItem(k,")) == 3
+  assert size(split(l, "localStorage.")) == 4
+  assert contains?(l, "if(state!=='open')clear()")
+  assert contains?(l, "sessionStorage") == false
+  assert contains?(l, "addEventListener('trouble',lost)")
+  assert contains?(l, "function lost(){stop();away();")
+  assert contains?(l, "caches") == false
 end
