@@ -368,7 +368,7 @@ def live_seam()
       "    src.addEventListener('next',function(e){put(JSON.parse(e.data).html);});",
       "    src.addEventListener('trouble',lost);",
       "    src.onerror=function(){",
-      "      if(src&&src.readyState===2){stop();start();}",
+      "      if(src&&src.readyState===2){stop();var mine=turn;setTimeout(function(){if(mine===turn)start();},1000);}",
       "      else if(!late)late=setTimeout(lost,15000);",
       "    };",
       "  }",
