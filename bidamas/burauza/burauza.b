@@ -302,39 +302,128 @@ def engine_seam()
 end
 
 @doc """
-passkey_seam: enters with a passkey, or enrolls one when the address carries a code after `#code=`. Its value names three doors, `ask` for a challenge, `enter` and `join`, the `name` the device shows and what to say when it is `refused`; every value crosses as hex, and the key is the device's own SubjectPublicKeyInfo.
+door_seam: what the passkey and the devices seams share: asking a door for its options, answering with a passkey, and telling the passkey's keeper which ones are still good. Every value a device makes crosses as hex; the options come from the server and are only decoded here.
 
-    contains?(passkey_seam, "userVerification:'required'") #=> true
+    contains?(door_seam, "signalAllAcceptedCredentials") #=> true
+"""
+def door_seam()
+  unlines(
+    [
+      "function door(base){",
+      "  function hex(v){return Array.from(new Uint8Array(v),function(x){return x.toString(16).padStart(2,'0');}).join('');}",
+      "  function raw(t){return Uint8Array.from(atob(t.replace(/-/g,'+').replace(/_/g,'/')),function(c){return c.charCodeAt(0);});}",
+      "  function named(list){return (list||[]).map(function(k){return {type:k.type,id:raw(k.id)};});}",
+      "  function said(r){return r.json().then(function(v){if(!r.ok){var e=new Error(v.refused);e.why=v.refused;throw e;}return v;});}",
+      "  function post(w,v){return fetch(base+'/'+w,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v||{})}).then(said);}",
+      "  function get(w){return fetch(base+'/'+w,{cache:'no-store'}).then(said);}",
+      "  function enter(){",
+      "    return post('ask').then(function(q){",
+      "      return navigator.credentials.get({publicKey:Object.assign({},q.options,{challenge:raw(q.options.challenge)})});",
+      "    }).then(function(k){",
+      "      return post('enter',{id:hex(k.rawId),said:hex(k.response.clientDataJSON),device:hex(k.response.authenticatorData),signature:hex(k.response.signature)});",
+      "    });",
+      "  }",
+      "  function join(code,name){",
+      "    return post('ask',{code:code,name:name}).then(function(q){",
+      "      var o=q.options;",
+      "      return navigator.credentials.create({publicKey:Object.assign({},o,{challenge:raw(o.challenge),user:Object.assign({},o.user,{id:raw(o.user.id)}),excludeCredentials:named(o.excludeCredentials)})});",
+      "    }).then(function(k){",
+      "      return post('join',{code:code,name:name,id:hex(k.rawId),said:hex(k.response.clientDataJSON),device:hex(k.response.getAuthenticatorData())});",
+      "    });",
+      "  }",
+      "  function kept(v){",
+      "    var P=window.PublicKeyCredential;",
+      "    if(!P||!P.signalAllAcceptedCredentials)return Promise.resolve();",
+      "    return P.signalAllAcceptedCredentials({rpId:location.hostname,userId:v.user,allAcceptedCredentialIds:v.keys}).catch(function(){});",
+      "  }",
+      "  function sure(does){return does().catch(function(e){if(e.why!=='stale')throw e;return enter().then(does);});}",
+      "  return {post:post,get:get,enter:enter,join:join,kept:kept,sure:sure};",
+      "}"
+    ]
+  )
+end
+
+@doc """
+passkey_seam: enters with a passkey, or makes one when the address carries a code after `#code=`. Its value names the `base` the door answers under and what to say when it is `refused`, when a code is `spent` and when a letter was asked for (`wrote`). In it, a `part` element is shown while a visitor may `enter` or `join`, and a `do` button does what its value says: `enter`, `join`, `mail` or `recover`. When the visitor is in, the page hears `entered`.
+
+    contains?(passkey_seam, "location.hash") #=> true
 """
 def passkey_seam()
   unlines(
     [
       "function passkey(m){",
-      "  var d=JSON.parse(m.dataset.value),b=m.querySelector('button'),out=m.querySelector('[role=status]');",
-      "  function hex(v){return Array.from(new Uint8Array(v),function(x){return x.toString(16).padStart(2,'0');}).join('');}",
-      "  function raw(t){return Uint8Array.from(atob(t.replace(/-/g,'+').replace(/_/g,'/')),function(c){return c.charCodeAt(0);});}",
-      "  function post(u,v){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v)}).then(function(r){if(!r.ok)throw new Error(String(r.status));return r.json();});}",
-      "  function code(){return new URLSearchParams(location.hash.slice(1)).get('code');}",
-      "  function join(c,q){",
-      "    return navigator.credentials.create({publicKey:{challenge:raw(q.challenge),rp:{id:location.hostname,name:d.name},user:{id:raw(q.user),name:d.name,displayName:d.name},pubKeyCredParams:[{type:'public-key',alg:-7}],authenticatorSelection:{residentKey:'required',userVerification:'required'},attestation:'none'}}).then(function(k){",
-      "      return post(d.join,{code:c,id:hex(k.rawId),key:hex(k.response.getPublicKey()),said:hex(k.response.clientDataJSON),device:hex(k.response.getAuthenticatorData())});",
-      "    });",
+      "  var d=JSON.parse(m.dataset.value),at=door(d.base),out=m.querySelector('[role=status]'),code=null;",
+      "  function part(n){return m.querySelector('[data-seam=part][data-value='+n+']');}",
+      "  function show(n){['enter','join'].forEach(function(p){part(p).hidden=p!==n;});}",
+      "  function typed(n){var i=m.querySelector('input[name='+n+']');return i?i.value:'';}",
+      "  function inside(){code=null;history.replaceState(null,'',location.pathname);show('enter');document.dispatchEvent(new Event('entered'));}",
+      "  function came(c){",
+      "    code=c;out.textContent='';",
+      "    return at.post('ask',{code:c}).then(function(q){part('name').hidden=!q.wants_name;show('join');}).catch(function(){code=null;show('enter');out.textContent=d.spent;});",
       "  }",
-      "  function enter(q){",
-      "    return navigator.credentials.get({publicKey:{challenge:raw(q.challenge),rpId:location.hostname,userVerification:'required'}}).then(function(k){",
-      "      return post(d.enter,{id:hex(k.rawId),said:hex(k.response.clientDataJSON),device:hex(k.response.authenticatorData),signature:hex(k.response.signature)});",
+      "  var does={",
+      "    enter:function(){return at.enter().then(inside);},",
+      "    join:function(){return at.join(code,typed('name')).then(inside);},",
+      "    mail:function(){return at.post('mail',{mail:typed('mail')}).then(function(){out.textContent=d.wrote;});},",
+      "    recover:function(){return at.post('recover',{backup:typed('backup')}).then(function(v){return came(v.code);});}",
+      "  };",
+      "  m.querySelectorAll('[data-seam=do]').forEach(function(b){",
+      "    b.addEventListener('click',function(){",
+      "      b.disabled=true;out.textContent='';",
+      "      does[b.dataset.value]().catch(function(){out.textContent=d.refused;}).then(function(){b.disabled=false;});",
       "    });",
-      "  }",
-      "  b.addEventListener('click',function(){",
-      "    var c=code();",
-      "    b.disabled=true;out.textContent='';",
-      "    post(d.ask,{}).then(function(q){return c?join(c,q):enter(q);}).then(function(){",
-      "      history.replaceState(null,'',location.pathname);",
-      "      document.dispatchEvent(new Event('entered'));",
-      "    }).catch(function(){out.textContent=d.refused;}).then(function(){b.disabled=false;});",
       "  });",
+      "  function look(){var c=new URLSearchParams(location.hash.slice(1)).get('code');if(c)came(c);else if(!code)show('enter');}",
+      "  addEventListener('hashchange',look);",
+      "  look();",
       "}",
       "document.querySelectorAll('[data-seam=passkey]').forEach(passkey);"
+    ]
+  )
+end
+
+@doc """
+devices_seam: the devices of a visitor who is in, each with a way to remove it, and the `do` buttons `invite`, `codes`, `leave` and `leave-all`. What needs a fresh proof asks the passkey again by itself. After a removal the keepers of passkeys that can hear it, 1Password among them, are told which are left. When the visitor is out, the page hears `left`.
+
+    contains?(devices_seam, "'left'") #=> true
+"""
+def devices_seam()
+  unlines(
+    [
+      "function devices(m){",
+      "  var d=JSON.parse(m.dataset.value),at=door(d.base),out=m.querySelector('[role=status]'),list=m.querySelector('ul');",
+      "  function el(n,t){var e=document.createElement(n);if(t)e.textContent=t;return e;}",
+      "  function day(ms){return new Date(ms).toLocaleDateString();}",
+      "  function lines(xs){out.replaceChildren.apply(out,xs.map(function(x){var c=el('code',x);c.style.display='block';return c;}));}",
+      "  function wrong(e){out.textContent=e.why==='last'?d.last:d.refused;}",
+      "  function row(k){",
+      "    var li=el('li',[k.made,day(k.began),k.synced?d.copied:'',k.here?d.here:''].filter(Boolean).join(' \\u00b7 ')+' '),b=el('button',d.drop);",
+      "    b.type='button';",
+      "    b.addEventListener('click',function(){",
+      "      b.disabled=true;out.textContent='';",
+      "      at.sure(function(){return at.post('remove',{key:k.key});}).then(at.kept).then(shown).catch(wrong).then(function(){b.disabled=false;});",
+      "    });",
+      "    li.appendChild(b);",
+      "    return li;",
+      "  }",
+      "  function shown(){return at.get('devices').then(function(v){list.replaceChildren.apply(list,v.devices.map(row));});}",
+      "  function gone(){list.replaceChildren();out.textContent='';document.dispatchEvent(new Event('left'));}",
+      "  var does={",
+      "    invite:function(){return at.sure(function(){return at.post('invite');}).then(function(v){lines([v.link]);});},",
+      "    codes:function(){return at.sure(function(){return at.post('codes');}).then(function(v){lines(v.codes);});},",
+      "    leave:function(){return at.post('leave').then(gone);},",
+      "    'leave-all':function(){return at.sure(function(){return at.post('leave-all');}).then(gone);}",
+      "  };",
+      "  m.querySelectorAll('[data-seam=do]').forEach(function(b){",
+      "    b.addEventListener('click',function(){",
+      "      b.disabled=true;out.textContent='';",
+      "      does[b.dataset.value]().catch(wrong).then(function(){b.disabled=false;});",
+      "    });",
+      "  });",
+      "  document.addEventListener('entered',function(){out.textContent='';shown().catch(gone);});",
+      "  shown().catch(function(){});",
+      "}",
+      "document.querySelectorAll('[data-seam=devices]').forEach(devices);"
     ]
   )
 end
@@ -396,6 +485,7 @@ def live_seam()
       "    });",
       "  });",
       "  document.addEventListener('entered',function(){stop();start();});",
+      "  document.addEventListener('left',function(){stop();start();});",
       "  opening();",
       "}",
       "document.querySelectorAll('[data-seam=live]').forEach(live);"
@@ -415,7 +505,9 @@ def rows()
     [:upload, upload_seam],
     [:place, place_seam],
     [:engine, engine_seam],
+    [:door, door_seam],
     [:passkey, passkey_seam],
+    [:devices, devices_seam],
     [:live, live_seam]
   ]
 end
@@ -423,7 +515,7 @@ end
 @doc """
 seam_names: The closed table of browser code, by name.
 
-    seam_names #=> [:install, :ink, :upload, :place, :engine, :passkey, :live]
+    seam_names #=> [:install, :ink, :upload, :place, :engine, :door, :passkey, :devices, :live]
 """
 def seam_names()
   map(first, rows)
@@ -443,12 +535,19 @@ def seam(name)
 end
 
 @doc """
-loader: The page's one script: the install row and the rows asked for, in table order.
+loader: The page's one script: the install row and the rows asked for, in table order. A row that speaks to a door brings the door with it.
 
     contains?(loader([:install]), "'use strict'") #=> true
+    contains?(loader([:devices]), "function door(") #=> true
 """
 def loader(names)
-  each_known = map(seam, names)
+  speaks = any?((n) -> member?(n, %i[passkey devices]), names)
+  all = if speaks and not member?(:door, names)
+    cons(:door, names)
+  else
+    names
+  end
+  each_known = map(seam, all)
   join(append(["'use strict';"], each_known), line_break)
 end
 
@@ -612,13 +711,31 @@ test "the manifest takes its colours from the theme, not from a literal"
   assert raised(() -> manifest({name: "x", icons: [], stray: 1}, t)) != nil
 end
 
-test "a passkey is asked for with a check of the person, and a code is only ever read from the address"
+test "a passkey is asked for as the server says, and a code is only ever read from the address"
   p = seam(:passkey)
-  assert contains?(p, "residentKey:'required',userVerification:'required'")
-  assert contains?(p, "alg:-7")
+  d = seam(:door)
+  assert contains?(d, "Object.assign({},q.options")
+  assert contains?(d, "location.hash") == false
   assert contains?(p, "location.hash")
   assert contains?(p, "history.replaceState")
-  assert contains?(p, "localStorage") == false
+  map(
+    (s) -> assert contains?(seam(s), "localStorage") == false,
+    %i[door passkey devices]
+  )
+end
+
+test "what a page is told is shown as text, and never read as a page"
+  map(
+    (s) -> assert contains?(seam(s), "innerHTML") == false,
+    %i[door passkey devices]
+  )
+end
+
+test "a door is brought once, before what speaks to it"
+  text = loader(%i[install passkey devices])
+  assert size(split(text, "function door(")) == 2
+  assert contains?(split(text, "function door(")[0], "function passkey(") ==
+    false
 end
 
 test "a live mount keeps nothing but the number of its openings"
