@@ -1,6 +1,7 @@
 package("bidama-burauza", "0.1.0")
 
 packages("bidamas")
+source("bidama-eigyou", "github:pleme-io/bidama-eigyou", "bidamas")
 catalog("bidamas/CATALOG.md")
 coverage("gen/test-beside.b")
 
