@@ -301,15 +301,50 @@ def beside(words, env, log)
 end
 
 @doc """
+letters: where a machine that says nothing of its fonts is to look for them, as fontconfig reads it: the fonts under each of `shared`, the machine's shared directories parted by colons. A browser with no font at all ends when a page has words on it.
+
+    contains?(letters("/a:/b", "/t"), "<dir>/b/fonts</dir>") #=> true
+"""
+def letters(shared, dir)
+  place = (d) -> "<dir>#{replace(d, "&", "&amp;")}/fonts</dir>"
+  dirs = map(place, filter((d) -> d != "", split(shared, ":")))
+  unlines(
+    append(
+      ["<fontconfig>"],
+      dirs,
+      ["<cachedir>#{dir}/fonts</cachedir>", "</fontconfig>"]
+    )
+  )
+end
+
+@doc """
+fonts_of: what a browser on `dir` is told of the fonts: nothing where the machine has said it itself, in the file `said`.
+"""
+def fonts_of(dir, said, shared)
+  if path_exists(said)
+    []
+  else
+    path = path_join(dir, "fonts.conf")
+    write_file(path, letters(shared, dir))
+    [["FONTCONFIG_FILE", path]]
+  end
+end
+
+@doc """
 started: a browser of its own on `dir`, which it fills, and its one tab. `program` is the browser's command and what else it is to be told, such as `--no-sandbox` where the machine already confines it. `may_take` changes the `patience` it is given.
 """
 def started(program, dir, may_take)
   waits = merge(patience, may_take)
   mkdir_p(dir)
   log = path_join(dir, "browser.log")
+  fonts = fonts_of(
+    dir,
+    getenv("FONTCONFIG_FILE", "/etc/fonts/fonts.conf"),
+    getenv("XDG_DATA_DIRS", "/usr/share")
+  )
   pid = beside(
     append(program, flags(dir), ["about:blank"]),
-    [["HOME", dir]],
+    cons(["HOME", dir], fonts),
     log
   )
   door = waited(() -> door_of(dir), waits[:start])
@@ -472,6 +507,22 @@ test "a browser is started on a directory of its own, and its one tab is found a
   assert t[:tab] == {sessionId: "S"}
   assert device(t) == "A"
   assert closed(t).nil?
+end
+
+test "a machine that says nothing of its fonts is told where they are, and one that does is left alone", {
+  kind: :integration,
+  allow: [:filesystem]
+}
+  dir = temp_dir("fonts")
+  said = path_join(dir, "said.conf")
+  told_of = fonts_of(dir, said, "/a&b::/c")
+  assert map(first, told_of) == ["FONTCONFIG_FILE"]
+  file = read_file(first(told_of)[1])
+  assert file == letters("/a&b::/c", dir)
+  assert contains?(file, "<dir>/a&amp;b/fonts</dir>")
+  assert not contains?(file, "<dir>/fonts</dir>")
+  write_file(said, "")
+  assert fonts_of(dir, said, "/c") == []
 end
 
 test "a page is waited for, and what it showed instead is said", {
